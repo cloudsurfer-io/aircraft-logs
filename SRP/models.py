@@ -69,6 +69,12 @@ class employee(db.Model):
     email = db.Column(db.String)
 
 
+def _fmt_hm(value, default="--:--"):
+    if value is None:
+        return default
+    return value.strftime("%H:%M")
+
+
 class flight(db.Model):
     flight_id = db.Column(db.Integer, primary_key=True)
     ac = db.Column(db.Integer, db.ForeignKey('aircraft.aircraft_id'))
@@ -129,10 +135,10 @@ class flight(db.Model):
             holdovertime = "--:--"
 
         if self.postflight_signature:
-            blockoff = datetime.time.strftime(self.blockoff, "%H:%M") if self.blockoff else "--:--"
-            takeoff = datetime.time.strftime(self.takeoff, "%H:%M") if self.takeoff else "--:--"
-            landing = datetime.time.strftime(self.landing, "%H:%M") if self.landing else "--:--"
-            blockon = datetime.time.strftime(self.blockon, "%H:%M") if self.blockon else "--:--"
+            blockoff = _fmt_hm(self.blockoff)
+            takeoff = _fmt_hm(self.takeoff)
+            landing = _fmt_hm(self.landing)
+            blockon = _fmt_hm(self.blockon)
         else:
             blockoff = "--:--"
             takeoff = "--:--"
@@ -165,7 +171,7 @@ class flight(db.Model):
             "tks_preflight": self.tks_preflight,
             "deantiice_type": self.deantiice_type,
             "deantiice_temp": self.deantiice_temp,
-            "deantiice_time": datetime.time.strftime(self.deantiice_time, "%H:%M") if self.deantiice_time else "-",
+            "deantiice_time": _fmt_hm(self.deantiice_time, default="-"),
             "deantiice_mix": self.deantiice_mix,
             "holdovertime": holdovertime,
             "takeoff_mass": self.takeoff_mass,
@@ -211,3 +217,21 @@ transport = db.Table('transport',
                      db.Column('flight', db.Integer, db.ForeignKey('flight.flight_id'), primary_key=True),
                      db.Column('pax', db.Integer, db.ForeignKey('passenger.pax_id'), primary_key=True)
                      )
+
+
+def employee_for_user(user):
+    """Login accounts (srp_user) must have a matching employee row (same email)."""
+    emp = employee.query.filter_by(email=user.email).first()
+    if emp is not None:
+        return emp
+    username = user.username or user.email.split("@", 1)[0]
+    parts = username.split(None, 1)
+    if len(parts) == 2:
+        name_first, name_last = parts[0], parts[1]
+    else:
+        name_first = username
+        name_last = username
+    emp = employee(email=user.email, name_first=name_first, name_last=name_last)
+    db.session.add(emp)
+    db.session.commit()
+    return emp

@@ -1,5 +1,4 @@
-# cd ~/SectorRecords
-# . venv/bin/activate
+
 # export FLASK_APP=srp.py
 # export FLASK_DEBUG=True
 # flask run

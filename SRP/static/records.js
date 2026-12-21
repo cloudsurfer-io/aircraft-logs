@@ -110,9 +110,10 @@ $(document).ready(function () {
   });
 
 //  ----------- Aircraft data  -------------------------------------------------------------
+
   var aircraftTable = $('#aircraft').DataTable({
     ajax: "/api/aircraft_records",
-    severSide: true,
+    serverSide: true,
     scrollX: true,
     scrollY: "55vh",
     bStateSave: true,

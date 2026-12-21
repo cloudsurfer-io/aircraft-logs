@@ -1,9 +1,12 @@
+from pathlib import Path
+
 from flask import Flask
 from flask_sqlalchemy import SQLAlchemy
 from flask_login import LoginManager
 
 db = SQLAlchemy()
-conn = "postgresql+psycopg2://postgres:postgres@localhost:5432/srp"
+_db_path = Path(__file__).resolve().parent / "db.sqlite3"
+conn = f"sqlite:///{_db_path.as_posix()}"
 
 
 def create_app():
@@ -12,6 +15,8 @@ def create_app():
     app.config["SQLALCHEMY_DATABASE_URI"] = conn
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
     db.init_app(app)
+
+    from .models import srp_user  # noqa: F401 — registers models before create_all
 
     with app.app_context():
         db.create_all()

@@ -1,7 +1,16 @@
 from datetime import datetime, time
 from flask import Blueprint, render_template, request, redirect, url_for
 from flask_login import login_required, current_user
-from SRP.models import aircraft, crew, employee, flight, passenger, pilot, srp_user
+from SRP.models import (
+    aircraft,
+    crew,
+    employee,
+    employee_for_user,
+    flight,
+    passenger,
+    pilot,
+    srp_user,
+)
 from SRP import db
 from sqlalchemy.sql import cast
 from sqlalchemy.types import String
@@ -16,7 +25,7 @@ views = Blueprint("views", __name__)
 def home():
     if request.method == "GET":
         ac_list = aircraft.query.all()
-        user_employee = employee.query.filter_by(email=current_user.email).first()
+        user_employee = employee_for_user(current_user)
         user_name_first = user_employee.name_first
         user_name_last = user_employee.name_last
         active_preflights = flight.query.filter_by(postflight_signature=None).all()
@@ -74,9 +83,9 @@ def preflight_ac(ac):
     ac_id = ac_rec.aircraft_id
 
     # ----------------------- user data --------------------------
-    userdata = employee.query.filter_by(email=current_user.email).first()
+    userdata = employee_for_user(current_user)
     user_name_last = userdata.name_last
-    current_srp_user = employee.query.filter_by(email=current_user.email).first()
+    current_srp_user = userdata
     current_srp_user_name = current_srp_user.name_last
     current_srp_user_initial = current_srp_user.name_first[0]
     current_srp_user_callsign = pilot.query.filter_by(employee_id=current_srp_user.employee_id).first().call_sign
@@ -345,7 +354,7 @@ def preflight_ac(ac):
 def get_preflight():
     if request.method == "GET":
         username = current_user.username
-        user_employee = employee.query.filter_by(email=current_user.email).first()
+        user_employee = employee_for_user(current_user)
         user_name_last = user_employee.name_last
         active_preflights = flight.query.filter_by(postflight_signature=None).all()
         signed_ac = {}
@@ -603,13 +612,13 @@ def aircraft_records():
     search = request.args.get("search[value]")
     if search:
         query = query.filter(db.or_(
-            cast(aircraft.aircraft_id, String).like(f"search{search}"),
-            aircraft.registration.like(f"search{search}"),
-            aircraft.defect.like(f"search{search}"),
-            aircraft.status.like(f"search{search}"),
-            cast(aircraft.srp, String).like(f"search{search}"),
-            aircraft.callsign.like(f"search{search}"),
-            aircraft.location.like(f"search{search}")
+            cast(aircraft.aircraft_id, String).like(f"%{search}%"),
+            aircraft.registration.like(f"%{search}%"),
+            aircraft.defect.like(f"%{search}%"),
+            aircraft.status.like(f"%{search}%"),
+            cast(aircraft.srp, String).like(f"%{search}%"),
+            aircraft.callsign.like(f"%{search}%"),
+            cast(aircraft.location, String).like(f"%{search}%")
         ))
     total_filtered = query.count()
 
