@@ -2,7 +2,7 @@ from flask import Blueprint, render_template, request, flash, redirect, url_for,
 from SRP import db
 from werkzeug.security import generate_password_hash, check_password_hash
 from flask_login import login_required, login_user, logout_user, current_user
-from SRP.models import employee_for_user, srp_user
+from SRP.models import provision_user_for_ops, srp_user
 
 auth = Blueprint("auth", __name__)
 
@@ -15,6 +15,7 @@ def login():
         user = srp_user.query.filter_by(email=email).first()
         if user:
             if check_password_hash(user.password, password):
+                provision_user_for_ops(user)
                 login_user(user, remember=True)
                 return redirect(url_for("views.home"))
             else:
@@ -44,7 +45,7 @@ def register():
         if user:
             flash("This e-mail has already been registered.  Please login.", category="error")
             return redirect(url_for("auth.login"))
-        elif True and "@dea.aero" not in email:
+        elif True and "@" not in email:
             flash("Please use your company e-mail.", category="error")
         elif password1 != password2:
             flash("Please correctly confirm your chosen password.", category="error")
@@ -53,7 +54,12 @@ def register():
                                 password=generate_password_hash(password1, method='sha256'))
             db.session.add(new_user)
             db.session.commit()
-            employee_for_user(new_user)
+            emp, pil = provision_user_for_ops(new_user)
             login_user(new_user, remember=True)
+            flash(
+                f"Account ready for demo flights. Pilot callsign: {pil.call_sign} "
+                f"({emp.name_first} {emp.name_last}).",
+                category="success",
+            )
             return redirect(url_for('views.home'))
     return render_template("register.html", user=current_user)

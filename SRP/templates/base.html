@@ -26,8 +26,12 @@
     {% block nav %}
     <div class="container-fluid">
 
-        <a class="navbar-brand" href="{{ url_for('views.home')}}">
-            <img src="{{url_for('static', filename='black-dea-sao-logo-big-311x106.png')}}" style="height: 3rem">
+        <a class="navbar-brand d-flex align-items-center gap-2" href="{{ url_for('views.home')}}">
+            <svg class="nav-mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="36" height="36" aria-hidden="true" focusable="false">
+                <circle cx="32" cy="32" r="30" fill="none" stroke="currentColor" stroke-width="2"/>
+                <path fill="currentColor" d="M10 34.5 L38 30.5 L54 18.5 C55.2 17.7 56.5 18.8 55.7 20.1 L46 36.5 L54 42.5 C54.8 43.1 54.4 44.5 53.4 44.5 L42 43 L36.5 52.5 C35.9 53.5 34.4 53.2 34.2 52.1 L32 38.5 L18 41.5 Z"/>
+            </svg>
+            <span class="nav-brand-text">Aircraft Logs</span>
         </a>
 
         <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarSupportedContent"
@@ -82,7 +86,7 @@ messages %} {% for category, message in messages %} {% if category ==
     </button>
 </div>
 {% else %}
-<div class="alert alert-success alert-dismissible fade show" role="alert">
+<div class="alert alert-success alert-dismissible fade show" role="alert" style="white-space: pre-wrap;">
     {{message}}
     <button type="button" class="btn-close" data-bs-dismiss="alert">
         <span aria-hidden="true"></span>

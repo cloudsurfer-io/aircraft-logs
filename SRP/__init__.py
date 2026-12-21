@@ -16,7 +16,7 @@ def create_app():
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
     db.init_app(app)
 
-    from .models import srp_user  # noqa: F401 — registers models before create_all
+    from .models import srp_user  # noqa: F401 — registers models; used by load_user
 
     with app.app_context():
         db.create_all()

@@ -72,7 +72,22 @@ class employee(db.Model):
 def _fmt_hm(value, default="--:--"):
     if value is None:
         return default
-    return value.strftime("%H:%M")
+    if isinstance(value, datetime.datetime):
+        return value.strftime("%H:%M")
+    if isinstance(value, datetime.time):
+        return value.strftime("%H:%M")
+    return str(value)
+
+
+def _pilot_name_last(pilot_id):
+    if not pilot_id:
+        return "-"
+    row = (
+        employee.query.join(pilot, pilot.employee_id == employee.employee_id)
+        .filter_by(pilot_id=pilot_id)
+        .first()
+    )
+    return row.name_last if row else "-"
 
 
 class flight(db.Model):
@@ -123,8 +138,12 @@ class flight(db.Model):
 
     def to_dict(self):
         if self.crew:
-            crew_name = employee.query.join(crew, employee.employee_id == crew.employee_id).filter_by(
-                crew_id=self.crew).first().name_last
+            crew_row = (
+                employee.query.join(crew, employee.employee_id == crew.employee_id)
+                .filter_by(crew_id=self.crew)
+                .first()
+            )
+            crew_name = crew_row.name_last if crew_row else "-"
         else:
             crew_name = "-"
 
@@ -145,19 +164,19 @@ class flight(db.Model):
             landing = "--:--"
             blockon = "--:--"
 
+        ac_row = aircraft.query.filter_by(aircraft_id=self.ac).first()
+
         return {
             "flight_id": self.flight_id,
-            "ac": aircraft.query.filter_by(aircraft_id=self.ac).first().registration,
+            "ac": ac_row.registration if ac_row else "-",
             "callsign": self.callsign,
-            "p1": employee.query.join(pilot, pilot.employee_id == employee.employee_id).filter_by
-            (pilot_id=self.p1).first().name_last,
-            "p2": employee.query.join(pilot, pilot.employee_id == employee.employee_id).filter_by
-            (pilot_id=self.p2).first().name_last,
+            "p1": _pilot_name_last(self.p1),
+            "p2": _pilot_name_last(self.p2),
             "crew": crew_name,
             "airport_dep": self.airport_dep,
             "airport_des": self.airport_des,
             "srp": self.srp,
-            "date": datetime.datetime.strftime(self.date, "%Y-%m-%d"),
+            "date": self.date.strftime("%Y-%m-%d") if self.date else "",
             "task": self.task,
             "task_desc": self.task_desc,
             "fuel_bfwd": self.fuel_bfwd,
@@ -219,19 +238,66 @@ transport = db.Table('transport',
                      )
 
 
+def _demo_names_from_user(user):
+    """Derive first/last name for demo accounts from username or email local-part."""
+    raw = (user.username or "").strip()
+    if not raw:
+        raw = user.email.split("@", 1)[0]
+    if " " in raw:
+        parts = raw.split(None, 1)
+        return parts[0], parts[1]
+    if "." in raw:
+        parts = raw.split(".", 1)
+        return parts[0].capitalize(), parts[1].capitalize()
+    if "_" in raw:
+        parts = raw.split("_", 1)
+        return parts[0].capitalize(), parts[1].capitalize()
+    return raw.capitalize(), raw.capitalize()
+
+
+def _demo_callsign(name_first, name_last) -> str:
+    """
+    Build a short pilot callsign (max 5 chars for postflight_callsign).
+    Pattern: initials + two-digit sequence, e.g. JD01.
+    """
+    letters = "".join(ch for ch in (name_first[:1] + name_last[:1]).upper() if ch.isalpha())
+    if len(letters) < 2:
+        letters = (letters + "X")[:2].ljust(2, "X")
+    for n in range(1, 100):
+        candidate = f"{letters}{n:02d}"[:5]
+        if pilot.query.filter_by(call_sign=candidate).first() is None:
+            return candidate
+    return f"{letters}99"[:5]
+
+
 def employee_for_user(user):
-    """Login accounts (srp_user) must have a matching employee row (same email)."""
+    """Ensure login accounts have a matching employee row (same email)."""
     emp = employee.query.filter_by(email=user.email).first()
     if emp is not None:
         return emp
-    username = user.username or user.email.split("@", 1)[0]
-    parts = username.split(None, 1)
-    if len(parts) == 2:
-        name_first, name_last = parts[0], parts[1]
-    else:
-        name_first = username
-        name_last = username
+    name_first, name_last = _demo_names_from_user(user)
     emp = employee(email=user.email, name_first=name_first, name_last=name_last)
     db.session.add(emp)
     db.session.commit()
     return emp
+
+
+def pilot_for_employee(emp):
+    """Ensure the employee can act as PIC/FO (demo: auto callsign from initials)."""
+    existing = pilot.query.filter_by(employee_id=emp.employee_id).first()
+    if existing is not None:
+        return existing
+    call_sign = _demo_callsign(emp.name_first or "X", emp.name_last or "X")
+    row = pilot(call_sign=call_sign, employee_id=emp.employee_id)
+    db.session.add(row)
+    db.session.commit()
+    return row
+
+
+def provision_user_for_ops(user):
+    """
+    Demo onboarding: create employee + pilot so the user can run pre/postflight.
+    Safe to call repeatedly (idempotent).
+    """
+    emp = employee_for_user(user)
+    return emp, pilot_for_employee(emp)

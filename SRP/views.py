@@ -1,23 +1,144 @@
 from datetime import datetime, time
-from flask import Blueprint, render_template, request, redirect, url_for
+from flask import Blueprint, flash, redirect, render_template, request, url_for
 from flask_login import login_required, current_user
 from SRP.models import (
     aircraft,
     crew,
     employee,
-    employee_for_user,
     flight,
     passenger,
     pilot,
+    provision_user_for_ops,
     srp_user,
 )
 from SRP import db
+from SRP.timeutil import (
+    clock_time_to_timedelta,
+    datetime_on_date,
+    ensure_airport,
+    hours_minutes_to_timedelta,
+    parse_date,
+)
 from sqlalchemy.sql import cast
 from sqlalchemy.types import String
 # import yagmail
-import SRP.cred as cred
+# import SRP.cred as cred
 
 views = Blueprint("views", __name__)
+
+
+def _fmt_clock(value) -> str:
+    if value is None:
+        return "---"
+    if hasattr(value, "strftime"):
+        return value.strftime("%H:%M")
+    return str(value)
+
+
+def _fmt_duration_hm(start, end) -> str:
+    if start is None or end is None:
+        return "---"
+    seconds = int((end - start).total_seconds())
+    if seconds < 0:
+        seconds += 24 * 3600
+    hours, rem = divmod(seconds, 3600)
+    minutes = rem // 60
+    return f"{hours}:{minutes:02d}"
+
+
+def _fmt_hours_minutes(hours, minutes) -> str:
+    return f"{int(hours)}:{int(minutes):02d}"
+
+
+def _preflight_sign_summary(
+    *,
+    ac,
+    srp,
+    date,
+    airport_dep,
+    airport_des,
+    pic_name,
+    p2_name,
+    crew_name,
+    pax,
+    takeoff_mass,
+    oil_dep_l,
+    oil_dep_r,
+    tks,
+    signed_by,
+    callsign,
+) -> str:
+    """Same fields shown in the preflight signing modal."""
+    lines = [
+        f"Aircraft: {ac}",
+        f"SRP: {srp}",
+        f"Date: {date}",
+        f"Departure: {airport_dep or '---'}",
+        f"Destination: {airport_des or '---'}",
+        f"PIC: {pic_name or '---'}",
+        f"P2: {p2_name or '---'}",
+        f"Crew: {crew_name or '---'}",
+        f"Pax: {pax or '---'}",
+        f"Take-off Mass: {takeoff_mass or '---'}",
+        f"Oil left: {oil_dep_l or '---'}",
+        f"Oil right: {oil_dep_r or '---'}",
+        f"TKS: {tks or '---'}",
+        f"Accepted by: {signed_by} / {callsign}",
+    ]
+    return "\n".join(lines)
+
+
+def _postflight_sign_summary(
+    *,
+    ac,
+    srp,
+    date,
+    blockoff,
+    takeoff,
+    landing,
+    blockon,
+    ac_hrs,
+    ac_min,
+    service_hrs,
+    service_min,
+    rem_hrs,
+    rem_min,
+    landing_fuel,
+    defect,
+    signed_by,
+    callsign,
+) -> str:
+    """Same fields shown in the postflight signing modal."""
+    lines = [
+        f"Aircraft: {ac}",
+        f"SRP: {srp}",
+        f"Date: {date}",
+        f"Off Blocks: {_fmt_clock(blockoff)}",
+        f"Take-off: {_fmt_clock(takeoff)}",
+        f"Landing: {_fmt_clock(landing)}",
+        f"On Blocks: {_fmt_clock(blockon)}",
+        f"Block Time: {_fmt_duration_hm(blockoff, blockon)}",
+        f"Air Time: {_fmt_duration_hm(takeoff, landing)}",
+        f"Current Aircraft Hours: {_fmt_hours_minutes(ac_hrs, ac_min)}",
+        f"Next service item required at: {_fmt_hours_minutes(service_hrs, service_min)}",
+        f"Time remaining: {_fmt_hours_minutes(rem_hrs, rem_min)}",
+        f"Landing Fuel: {landing_fuel}",
+        f"Defect: {defect or '---'}",
+        f"Accepted by: {signed_by} / {callsign}",
+    ]
+    return "\n".join(lines)
+
+
+def _flash_saved_confirmation(flow_label: str, detail: str) -> None:
+    flash(
+        f"Thanks — we have received your {flow_label}.\n\n"
+        "The following data have been added to the database:\n\n"
+        f"{detail}\n\n"
+        "Thank you for your continued support and co-operation.\n\n"
+        "Regards,\n"
+        "CAMO Office.",
+        category="success",
+    )
 
 
 @views.route("/", methods=["GET", "POST"])
@@ -25,7 +146,7 @@ views = Blueprint("views", __name__)
 def home():
     if request.method == "GET":
         ac_list = aircraft.query.all()
-        user_employee = employee_for_user(current_user)
+        user_employee, _pilot = provision_user_for_ops(current_user)
         user_name_first = user_employee.name_first
         user_name_last = user_employee.name_last
         active_preflights = flight.query.filter_by(postflight_signature=None).all()
@@ -83,12 +204,12 @@ def preflight_ac(ac):
     ac_id = ac_rec.aircraft_id
 
     # ----------------------- user data --------------------------
-    userdata = employee_for_user(current_user)
-    user_name_last = userdata.name_last
-    current_srp_user = userdata
+    current_srp_user, current_pilot = provision_user_for_ops(current_user)
+    userdata = current_srp_user
+    user_name_last = current_srp_user.name_last
     current_srp_user_name = current_srp_user.name_last
-    current_srp_user_initial = current_srp_user.name_first[0]
-    current_srp_user_callsign = pilot.query.filter_by(employee_id=current_srp_user.employee_id).first().call_sign
+    current_srp_user_initial = (current_srp_user.name_first or "?")[0]
+    current_srp_user_callsign = current_pilot.call_sign
     crew_list = employee.query.join(crew, employee.employee_id == crew.employee_id).all()
     pilot_name = employee.query.join(pilot, employee.employee_id == pilot.employee_id).all()
     username = current_user.username
@@ -164,20 +285,24 @@ def preflight_ac(ac):
                                    ac_list=ac_list,
                                    )
         else:
+            sector_date = parse_date(request.form.get("date"))
+            airport_dep = ensure_airport(request.form.get("airport_dep"))
+            airport_des = ensure_airport(request.form.get("airport_des"))
+            pic_name = request.form.get("p1")
+            crew_name = request.form.get("crew")
+
             preflight_rec.callsign = request.form.get("callsign") if request.form.get("callsign") else "-"
             preflight_rec.task = request.form.get("task")
             preflight_rec.task_desc = request.form.get("task_desc")
-            preflight_rec.date = request.form.get("date")
-            preflight_rec.airport_dep = request.form.get("airport_dep").upper()
-            preflight_rec.airport_des = request.form.get("airport_des").upper()
-            preflight_rec.pic_name = request.form.get("p1")
+            preflight_rec.date = sector_date
+            preflight_rec.airport_dep = airport_dep
+            preflight_rec.airport_des = airport_des
             preflight_rec.p1 = pilot.query.join(employee, pilot.employee_id == employee.employee_id) \
                 .filter_by(name_last=pic_name).first().pilot_id
             pm = request.form.get("p2")
             preflight_rec.p2 = pilot.query.join(employee, pilot.employee_id == employee.employee_id) \
                 .filter_by(name_last=pm).first().pilot_id if pm else 0
-            preflight_rec.crew_name = request.form.get("crew")
-            preflight_rec.crew_id = crew.query.join(employee, crew.employee_id == employee.employee_id) \
+            preflight_rec.crew = crew.query.join(employee, crew.employee_id == employee.employee_id) \
                 .filter_by(name_last=crew_name).first().crew_id if crew_name else None
             preflight_rec.takeoff_mass = request.form.get("tom")
             preflight_rec.fuel_bfwd = request.form.get("fuel_bfwd") if request.form.get("fuel_bfwd") else 0
@@ -189,13 +314,16 @@ def preflight_ac(ac):
             preflight_rec.oil_uplift_l = request.form.get("oil_up_l") if request.form.get("oil_up_l") else 0
             preflight_rec.oil_uplift_r = request.form.get("oil_up_l") if request.form.get("oil_up_l") else 0
             preflight_rec.tks_preflight = request.form.get("tks") if request.form.get("tks") else 0
-            preflight_rec.anti_ice_type = request.form.get("anti_ice_type")
-            preflight_rec.temperature = request.form.get("temperature") if request.form.get("temperature") else None
-            preflight_rec.anti_ice_mix = request.form.get("anti_ice_mix")
-            preflight_rec.anti_ice_time = request.form.get("anti_ice_time") if request.form.get("anti_ice_time")\
-                else None
-            preflight_rec.holdover_time = request.form.get("holdover_time") if request.form.get("holdover_time")\
-                else None
+            preflight_rec.deantiice_type = request.form.get("anti_ice_type")
+            _temp = request.form.get("temperature")
+            preflight_rec.deantiice_temp = int(_temp) if _temp else None
+            preflight_rec.deantiice_mix = request.form.get("anti_ice_mix")
+            preflight_rec.deantiice_time = datetime_on_date(
+                sector_date, request.form.get("anti_ice_time")
+            )
+            preflight_rec.holdovertime = clock_time_to_timedelta(
+                request.form.get("holdover_time")
+            )
 
             db.session.commit()
 
@@ -245,9 +373,9 @@ def preflight_ac(ac):
             callsign = request.form.get("callsign") if request.form.get("callsign") else "-"
             task = request.form.get("task")
             task_desc = request.form.get("task_desc")
-            date = request.form.get("date")
-            airport_dep = request.form.get("airport_dep").upper()
-            airport_des = request.form.get("airport_des").upper()
+            date = parse_date(request.form.get("date"))
+            airport_dep = ensure_airport(request.form.get("airport_dep"))
+            airport_des = ensure_airport(request.form.get("airport_des"))
             pic_name = request.form.get("p1")
             p1 = pilot.query.join(employee, pilot.employee_id == employee.employee_id) \
                 .filter_by(name_last=pic_name).first().pilot_id
@@ -268,10 +396,11 @@ def preflight_ac(ac):
             oil_uplift_r = request.form.get("oil_up_l") if request.form.get("oil_up_l") else 0
             tks_preflight = request.form.get("tks") if request.form.get("tks") else 0
             anti_ice_type = request.form.get("anti_ice_type")
-            temperature = request.form.get("temperature") if request.form.get("temperature") else None
+            _temp = request.form.get("temperature")
+            temperature = int(_temp) if _temp else None
             anti_ice_mix = request.form.get("anti_ice_mix")
-            anti_ice_time = request.form.get("anti_ice_time") if request.form.get("anti_ice_time") else None
-            holdover_time = request.form.get("holdover_time") if request.form.get("holdover_time") else None
+            anti_ice_time = datetime_on_date(date, request.form.get("anti_ice_time"))
+            holdover_time = clock_time_to_timedelta(request.form.get("holdover_time"))
 
             # -------------------  enter sector preflight data  ---------------------------------
             preflight_data = flight(srp=srp_next,
@@ -304,33 +433,6 @@ def preflight_ac(ac):
                                     preflight_callsign=current_srp_user_callsign
                                     )
 
-            # --------------------  send email  -----------------------
-            data = vars(preflight_data)
-            mail = []
-            for i in data.items():
-                mail.append("%s: %s" % i)
-            body = ('\n'.join(map(str, mail[1:])))
-            yag = yagmail.SMTP(cred.username, cred.password)
-
-            receiver = current_user.email
-            body = [f"""
-            Thanks, we have received your email!
-
-            The following data have been added to the database:
-
-            {body}
-
-            Thank you for your continued support and co-operation.
-
-             regards,
-             CAMO Office.
-            """]
-
-            yag.send(
-                to=receiver,
-                subject=f"Preflight {ac} {date} {current_srp_user_callsign}",
-                contents=body,
-            )
             db.session.add(preflight_data)
 
             # -------------------  update aircraft  ---------------------------------
@@ -344,6 +446,32 @@ def preflight_ac(ac):
 
             db.session.commit()
 
+            # --------------------  email (disabled)  -----------------------
+            # receiver = current_user.email
+            # yag = yagmail.SMTP(cred.username, cred.password)
+            # yag.send(to=receiver, subject=..., contents=...)
+
+            _flash_saved_confirmation(
+                f"preflight for {ac} on {date} ({current_srp_user_callsign})",
+                _preflight_sign_summary(
+                    ac=ac,
+                    srp=srp_next,
+                    date=date,
+                    airport_dep=airport_dep,
+                    airport_des=airport_des,
+                    pic_name=pic_name,
+                    p2_name=pm or "---",
+                    crew_name=crew_name or "---",
+                    pax=pax,
+                    takeoff_mass=takeoff_mass,
+                    oil_dep_l=oil_dep_l,
+                    oil_dep_r=oil_dep_r,
+                    tks=tks_preflight,
+                    signed_by=f"{current_srp_user_name} {current_srp_user_initial}.",
+                    callsign=current_srp_user_callsign,
+                ),
+            )
+
             return redirect(url_for('views.records',
                                     user=current_user
                                     ))
@@ -354,7 +482,7 @@ def preflight_ac(ac):
 def get_preflight():
     if request.method == "GET":
         username = current_user.username
-        user_employee = employee_for_user(current_user)
+        user_employee, _pilot = provision_user_for_ops(current_user)
         user_name_last = user_employee.name_last
         active_preflights = flight.query.filter_by(postflight_signature=None).all()
         signed_ac = {}
@@ -405,13 +533,10 @@ def postflight(ac):
 
     # -----------------  Postflight submission  ----------------------
     date = sector_record.date
-    srp_user_name = employee.query.join(srp_user, srp_user.email == employee.email).filter_by(
-        email=current_user.email).first().name_last
-    srp_user_initial = employee.query.join(srp_user, srp_user.email == employee.email).filter_by(
-        email=current_user.email).first().name_first[0]
-    srp_user_callsign = pilot.query.filter_by(
-        employee_id=(employee.query.join(srp_user, employee.email == srp_user.email).filter_by(
-            email=current_user.email).first().employee_id)).first().call_sign
+    emp, pil = provision_user_for_ops(current_user)
+    srp_user_name = emp.name_last
+    srp_user_initial = (emp.name_first or "?")[0]
+    srp_user_callsign = pil.call_sign
 
     if request.method == "GET":
         return render_template('postflight.html',
@@ -443,10 +568,11 @@ def postflight(ac):
         ldgmin = int(request.form.get("ldgmin"))
         onhrs = int(request.form.get("onhrs"))
         onmin = int(request.form.get("onmin"))
-        blockoff = time(hour=offhrs, minute=offmin)
-        takeoff = time(hour=tohrs, minute=tomin)
-        landing = time(hour=ldghrs, minute=ldgmin)
-        blockon = time(hour=onhrs, minute=onmin)
+        sector_day = sector_record.date
+        blockoff = datetime_on_date(sector_day, time(hour=offhrs, minute=offmin))
+        takeoff = datetime_on_date(sector_day, time(hour=tohrs, minute=tomin))
+        landing = datetime_on_date(sector_day, time(hour=ldghrs, minute=ldgmin))
+        blockon = datetime_on_date(sector_day, time(hour=onhrs, minute=onmin))
         landfuel_main_l = request.form.get("main_l") if request.form.get("main_l") else 0
         landfuel_main_r = request.form.get("main_r") if request.form.get("main_r") else 0
         landfuel_aux_l = request.form.get("aux_l") if request.form.get("aux_l") else 0
@@ -475,47 +601,48 @@ def postflight(ac):
         sector_record.postflight_callsign = srp_user_callsign
 
         # -------------  update aircraft  ----------------------------------
-        ac_hrs = int('%02d' % int(request.form.get("ac_hrs_new")))
-        ac_min = int('%02d' % int(request.form.get("ac_min_new")))
-        ac_time = f"{ac_hrs}:{ac_min}"
+        ac_hrs = int(request.form.get("ac_hrs_new") or 0)
+        ac_min = int(request.form.get("ac_min_new") or 0)
 
-        ac_record.hours = ac_time
-        ac_record.fuel = int(request.form.get("landing_fuel"))
+        ac_record.hours = hours_minutes_to_timedelta(ac_hrs, ac_min)
+        ac_record.fuel = int(request.form.get("landing_fuel") or 0)
         ac_record.cycles = total_cycles + cycles
         ac_record.landing_day_total = total_day_ldg + landing_day
         ac_record.landing_night_total = total_night_ldg + landing_night
-        ac_record.tks = request.form.get("tks")
+        ac_record.tks = int(request.form.get("tks") or 0)
         ac_record.defect = request.form.get("defect")
 
         db.session.commit()
 
-        # --------------------  send email  -----------------------
-        postflight_data = flight.query.filter_by(ac=ac_id, srp=srp).first()
-        data = vars(postflight_data)
-        mail = []
-        for i in data.items():
-            mail.append("%s: %s" % i)
-        body = ('\n'.join(map(str, mail[1:])))
-        yag = yagmail.SMTP(cred.username, cred.password)
+        # --------------------  email (disabled)  -----------------------
+        # receiver = current_user.email
+        # yag = yagmail.SMTP(cred.username, cred.password)
+        # yag.send(to=receiver, subject=..., contents=...)
 
-        receiver = current_user.email
-        body = [f"""
-        Thanks, we have received your email!
+        rem_hrs = int(((servicetime - ac_record.hours).total_seconds() / 60) // 60)
+        rem_min = int(((servicetime - ac_record.hours).total_seconds() / 60) % 60)
 
-        The following data have been added to the database:
-
-        {body}
-
-        Thank you for your continued support and co-operation.
-
-         regards,
-         CAMO Office.
-        """]
-
-        yag.send(
-            to=receiver,
-            subject=f"Postflight {ac} {date} {srp_user_callsign}",
-            contents=body,
+        _flash_saved_confirmation(
+            f"postflight for {ac} on {date} ({srp_user_callsign})",
+            _postflight_sign_summary(
+                ac=ac,
+                srp=srp,
+                date=date,
+                blockoff=blockoff,
+                takeoff=takeoff,
+                landing=landing,
+                blockon=blockon,
+                ac_hrs=ac_hrs,
+                ac_min=ac_min,
+                service_hrs=service_hrs,
+                service_min=service_min,
+                rem_hrs=rem_hrs,
+                rem_min=rem_min,
+                landing_fuel=ac_record.fuel,
+                defect=ac_record.defect,
+                signed_by=f"{srp_user_name} {srp_user_initial}.",
+                callsign=srp_user_callsign,
+            ),
         )
 
         return redirect(url_for("views.records", user=current_user))
@@ -612,13 +739,13 @@ def aircraft_records():
     search = request.args.get("search[value]")
     if search:
         query = query.filter(db.or_(
-            cast(aircraft.aircraft_id, String).like(f"%{search}%"),
-            aircraft.registration.like(f"%{search}%"),
-            aircraft.defect.like(f"%{search}%"),
-            aircraft.status.like(f"%{search}%"),
-            cast(aircraft.srp, String).like(f"%{search}%"),
-            aircraft.callsign.like(f"%{search}%"),
-            cast(aircraft.location, String).like(f"%{search}%")
+            cast(aircraft.aircraft_id, String).like(f"search{search}"),
+            aircraft.registration.like(f"search{search}"),
+            aircraft.defect.like(f"search{search}"),
+            aircraft.status.like(f"search{search}"),
+            cast(aircraft.srp, String).like(f"search{search}"),
+            aircraft.callsign.like(f"search{search}"),
+            aircraft.location.like(f"search{search}")
         ))
     total_filtered = query.count()
 
