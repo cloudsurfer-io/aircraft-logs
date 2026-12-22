@@ -33,6 +33,6 @@ def create_app():
 
     @login_manager.user_loader
     def load_user(user_id):
-        return srp_user.query.get(int(user_id))
+        return db.session.get(srp_user, int(user_id))
 
     return app

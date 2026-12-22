@@ -58,6 +58,6 @@ def ensure_airport(icao: str | None) -> str | None:
     if not icao:
         return None
     code = icao.strip().upper()
-    if airport.query.get(code) is None:
+    if db.session.get(airport, code) is None:
         db.session.add(airport(icao=code))
     return code

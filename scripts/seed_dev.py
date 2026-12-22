@@ -28,15 +28,15 @@ def seed():
     app = create_app()
     with app.app_context():
         for icao in ("EHAM", "EHRD", "EDDL", "LFPB"):
-            if airport.query.get(icao) is None:
+            if db.session.get(airport, icao) is None:
                 db.session.add(airport(icao=icao))
 
-        emp_pic = employee.query.filter_by(email="mn@dea.aero").first()
+        emp_pic = employee.query.filter_by(email="mn@fake.aero").first()
         if emp_pic is None:
             emp_pic = employee(
                 name_first="Max",
                 name_last="Nieuwenhuis",
-                email="mn@dea.aero",
+                email="mn@fake.aero",
             )
             db.session.add(emp_pic)
             db.session.flush()
@@ -44,22 +44,22 @@ def seed():
             emp_pic.name_first = "Max"
             emp_pic.name_last = "Nieuwenhuis"
 
-        emp_fo = employee.query.filter_by(email="sara.bakker@dea.aero").first()
+        emp_fo = employee.query.filter_by(email="sara.bakker@fake.aero").first()
         if emp_fo is None:
             emp_fo = employee(
                 name_first="Sara",
                 name_last="Bakker",
-                email="sara.bakker@dea.aero",
+                email="sara.bakker@fake.aero",
             )
             db.session.add(emp_fo)
             db.session.flush()
 
-        emp_cc = employee.query.filter_by(email="eva.visser@dea.aero").first()
+        emp_cc = employee.query.filter_by(email="eva.visser@fake.aero").first()
         if emp_cc is None:
             emp_cc = employee(
                 name_first="Eva",
                 name_last="Visser",
-                email="eva.visser@dea.aero",
+                email="eva.visser@fake.aero",
             )
             db.session.add(emp_cc)
             db.session.flush()
@@ -82,15 +82,19 @@ def seed():
             db.session.add(cre_cc)
             db.session.flush()
 
-        pw = generate_password_hash(DEV_PASSWORD)
-        if srp_user.query.filter_by(email="sara.bakker@dea.aero").first() is None:
+        # Always rehash so Werkzeug 3 upgrades (scrypt/pbkdf2) stay login-compatible.
+        pw = generate_password_hash(DEV_PASSWORD, method="pbkdf2:sha256")
+        demo_user = srp_user.query.filter_by(email="sara.bakker@fake.aero").first()
+        if demo_user is None:
             db.session.add(
                 srp_user(
-                    email="sara.bakker@dea.aero",
+                    email="sara.bakker@fake.aero",
                     username="sara.bakker",
                     password=pw,
                 )
             )
+        else:
+            demo_user.password = pw
 
         if aircraft.query.filter_by(registration="PH-DEA").first() is None:
             db.session.add(
@@ -149,34 +153,77 @@ def seed():
         today = date.today()
         pic_last = emp_pic.name_last
 
-        if not flight.query.filter_by(
-            ac=ac1.aircraft_id, preflight_signature=pic_last, postflight_signature=None
-        ).first():
-            db.session.add(
-                flight(
-                    ac=ac1.aircraft_id,
-                    callsign="DEA01",
-                    p1=pil_pic.pilot_id,
-                    p2=pil_fo.pilot_id,
-                    crew=cre_cc.crew_id,
-                    airport_dep="EHRD",
-                    airport_des="EHAM",
-                    srp=1001,
-                    date=today,
-                    task="TR",
-                    task_desc="Positioning",
-                    fuel_bfwd=800,
-                    depfuel_uplift_exp=400,
-                    depfuel_uplift_act=395,
-                    depfuel_total=1195,
-                    oil_dep_l=12.0,
-                    oil_dep_r=12.0,
-                    tks_preflight=85,
-                    takeoff_mass=5200,
-                    preflight_signature=pic_last,
-                    preflight_callsign="DEA01",
-                )
+        # Completed PH-DEA sector (not left open): postflight uses aircraft.srp, so an
+        # orphan open preflight with an older srp would update the wrong flight row.
+        t_phdea = datetime.combine(today, datetime.strptime("09:00", "%H:%M").time())
+        flt_phdea = flight.query.filter_by(
+            ac=ac1.aircraft_id, airport_dep="EHRD", airport_des="EHAM", srp=1001
+        ).first()
+        if flt_phdea is None:
+            flt_phdea = flight(
+                ac=ac1.aircraft_id,
+                callsign="DEA01",
+                p1=pil_pic.pilot_id,
+                p2=pil_fo.pilot_id,
+                crew=cre_cc.crew_id,
+                airport_dep="EHRD",
+                airport_des="EHAM",
+                srp=1001,
+                date=today,
+                task="TR",
+                task_desc="Positioning",
+                fuel_bfwd=800,
+                depfuel_uplift_exp=400,
+                depfuel_uplift_act=395,
+                depfuel_total=1195,
+                oil_dep_l=12.0,
+                oil_dep_r=12.0,
+                tks_preflight=85,
+                takeoff_mass=5200,
+                preflight_signature=pic_last,
+                preflight_callsign="DEA01",
+                blockoff=t_phdea,
+                takeoff=t_phdea + timedelta(minutes=10),
+                landing=t_phdea + timedelta(minutes=40),
+                blockon=t_phdea + timedelta(minutes=50),
+                landing_day=1,
+                landing_night=0,
+                landfuel_main_l=500,
+                landfuel_main_r=500,
+                tks_postflight=80,
+                postflight_signature=pic_last,
+                postflight_callsign="DEA01",
             )
+            db.session.add(flt_phdea)
+            db.session.flush()
+
+        # Close leftover open seed-style preflights (e.g. older runs left postflight NULL).
+        for open_pf in flight.query.filter_by(
+            ac=ac1.aircraft_id,
+            preflight_signature=pic_last,
+            postflight_signature=None,
+        ).all():
+            sector_day = open_pf.date or today
+            t_close = datetime.combine(
+                sector_day, datetime.strptime("09:00", "%H:%M").time()
+            )
+            open_pf.blockoff = open_pf.blockoff or t_close
+            open_pf.takeoff = open_pf.takeoff or t_close + timedelta(minutes=10)
+            open_pf.landing = open_pf.landing or t_close + timedelta(minutes=40)
+            open_pf.blockon = open_pf.blockon or t_close + timedelta(minutes=50)
+            open_pf.landing_day = open_pf.landing_day if open_pf.landing_day is not None else 1
+            open_pf.landing_night = (
+                open_pf.landing_night if open_pf.landing_night is not None else 0
+            )
+            open_pf.landfuel_main_l = open_pf.landfuel_main_l or 500
+            open_pf.landfuel_main_r = open_pf.landfuel_main_r or 500
+            open_pf.tks_postflight = (
+                open_pf.tks_postflight
+                if open_pf.tks_postflight is not None
+                else (open_pf.tks_preflight or 80)
+            )
+            open_pf.postflight_signature = pic_last
+            open_pf.postflight_callsign = open_pf.preflight_callsign or "DEA01"
 
         t0 = datetime.combine(today - timedelta(days=1), datetime.strptime("08:30", "%H:%M").time())
         flt_done = flight.query.filter_by(
@@ -259,7 +306,7 @@ def seed():
 
         db.session.commit()
         print(f"Seeded {app.config['SQLALCHEMY_DATABASE_URI']}")
-        print(f"Login: mn@dea.aero (your password) or sara.bakker@dea.aero / {DEV_PASSWORD}")
+        print(f"Login: mn@fake.aero (your password) or sara.bakker@fake.aero / {DEV_PASSWORD}")
 
 
 if __name__ == "__main__":

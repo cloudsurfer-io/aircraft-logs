@@ -26,10 +26,17 @@ def main() -> int:
             except Exception as exc:
                 failures.append(f"flight.to_dict() flight_id={row.flight_id}: {exc}")
 
-        user = srp_user.query.filter_by(email="sara.bakker@dea.aero").first()
+        user = srp_user.query.filter_by(email="sara.bakker@fake.aero").first()
         if user is None:
-            print("No sara.bakker@dea.aero user; run scripts/seed_dev.py first.")
+            print("No sara.bakker@fake.aero user; run scripts/seed_dev.py first.")
             return 1
+
+        open_preflights = flight.query.filter_by(postflight_signature=None).count()
+        if open_preflights:
+            failures.append(
+                f"seed left {open_preflights} open preflight(s); "
+                "postflight uses aircraft.srp and would update the wrong row"
+            )
 
     with app.test_client() as client:
         routes_get = [
@@ -46,7 +53,7 @@ def main() -> int:
 
         rv = client.post(
             "/login",
-            data={"email": "sara.bakker@dea.aero", "password": DEV_PASSWORD},
+            data={"email": "sara.bakker@fake.aero", "password": DEV_PASSWORD},
             follow_redirects=False,
         )
         if rv.status_code not in (302, 303):
@@ -76,7 +83,8 @@ def main() -> int:
         return 1
 
     print("Smoke test OK (seed data, APIs, and main routes).")
-    print("Manual UI check: flask run → login sara.bakker@dea.aero / dev123")
+    print("Manual UI check: flask run → login sara.bakker@fake.aero / dev123")
+    print("Open preflight flow: submit a new preflight in the UI, then postflight.")
     return 0
 
 
