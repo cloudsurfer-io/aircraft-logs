@@ -51,7 +51,7 @@ def register():
             flash("Please correctly confirm your chosen password.", category="error")
         else:
             new_user = srp_user(email=email, username=username,
-                                password=generate_password_hash(password1, method='sha256'))
+                                password=generate_password_hash(password1))
             db.session.add(new_user)
             db.session.commit()
             emp, pil = provision_user_for_ops(new_user)

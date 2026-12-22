@@ -39,5 +39,5 @@ SQLAlchemy==1.4.49
 SQLAlchemy-Utils==0.41.2
 tomlkit==0.15.3
 urllib3==2.8.1
-Werkzeug==2.3.8
+Werkzeug==3.1.9
 yagmail==0.16.0

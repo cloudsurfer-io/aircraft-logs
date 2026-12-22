@@ -82,7 +82,7 @@ def seed():
             db.session.add(cre_cc)
             db.session.flush()
 
-        pw = generate_password_hash(DEV_PASSWORD, method="sha256")
+        pw = generate_password_hash(DEV_PASSWORD)
         if srp_user.query.filter_by(email="sara.bakker@dea.aero").first() is None:
             db.session.add(
                 srp_user(
