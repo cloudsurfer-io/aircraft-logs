@@ -1,7 +1,10 @@
 
 $(document).ready(function () {
   var sectorTable = $('#sector').DataTable({
-    ajax: "/api/sector_records",
+    ajax: {
+      url: "/api/sector_records",
+      type: "POST",
+    },
     serverSide: true,
     scrollX: true,
     scrollY: "55vh",
@@ -112,7 +115,10 @@ $(document).ready(function () {
 //  ----------- Aircraft data  -------------------------------------------------------------
 
   var aircraftTable = $('#aircraft').DataTable({
-    ajax: "/api/aircraft_records",
+    ajax: {
+      url: "/api/aircraft_records",
+      type: "POST",
+    },
     serverSide: true,
     scrollX: true,
     scrollY: "55vh",

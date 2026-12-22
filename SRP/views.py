@@ -658,13 +658,15 @@ def records():
                            )
 
 
-@views.route("/api/sector_records")
+@views.route("/api/sector_records", methods=["GET", "POST"])
 @login_required
 def sector_records():
+    # DataTables serverSide sends many columns; POST avoids 414 URI-too-large on hosts like PA.
+    params = request.values
     query = flight.query.join(aircraft, aircraft.aircraft_id == flight.ac)
 
     # search filter
-    search = request.args.get('search[value]')
+    search = params.get("search[value]")
     if search:
         query = query.filter(db.or_(
             cast(flight.flight_id, String).like(f"%{search}%"),
@@ -688,10 +690,10 @@ def sector_records():
     order = []
     i = 0
     while True:
-        col_index = request.args.get(f"order[{i}][column]")
+        col_index = params.get(f"order[{i}][column]")
         if col_index is None:
             break
-        col_name = request.args.get(f"columns[{col_index}][data]")
+        col_name = params.get(f"columns[{col_index}][data]")
         if col_name not in ["flight_id",
                             "ac",
                             "callsign",
@@ -708,7 +710,7 @@ def sector_records():
                             "postflight_signature",
                             "postflight_callsign"]:
             col_name = "flight_id"
-        descending = request.args.get(f"order[{i}][dir]") == "desc"
+        descending = params.get(f"order[{i}][dir]") == "desc"
         col = getattr(flight, col_name)
         if descending:
             col = col.desc()
@@ -718,34 +720,35 @@ def sector_records():
         query = query.order_by(*order)
 
     # pagination
-    start = request.args.get("start", type=int)
-    length = request.args.get("length", type=int)
+    start = params.get("start", type=int)
+    length = params.get("length", type=int)
     query = query.offset(start).limit(length)
 
     # response
     return {"data": [sector_data.to_dict() for sector_data in query],
             "recordsFiltered": total_filtered,
             "recordsTotal": flight.query.count(),
-            "draw": request.args.get("draw", type=int)
+            "draw": params.get("draw", type=int)
             }
 
 
-@views.route("/api/aircraft_records")
+@views.route("/api/aircraft_records", methods=["GET", "POST"])
 @login_required
 def aircraft_records():
+    params = request.values
     query = aircraft.query
 
     # search filter
-    search = request.args.get("search[value]")
+    search = params.get("search[value]")
     if search:
         query = query.filter(db.or_(
-            cast(aircraft.aircraft_id, String).like(f"search{search}"),
-            aircraft.registration.like(f"search{search}"),
-            aircraft.defect.like(f"search{search}"),
-            aircraft.status.like(f"search{search}"),
-            cast(aircraft.srp, String).like(f"search{search}"),
-            aircraft.callsign.like(f"search{search}"),
-            aircraft.location.like(f"search{search}")
+            cast(aircraft.aircraft_id, String).like(f"%{search}%"),
+            aircraft.registration.like(f"%{search}%"),
+            aircraft.defect.like(f"%{search}%"),
+            aircraft.status.like(f"%{search}%"),
+            cast(aircraft.srp, String).like(f"%{search}%"),
+            aircraft.callsign.like(f"%{search}%"),
+            cast(aircraft.location, String).like(f"%{search}%")
         ))
     total_filtered = query.count()
 
@@ -753,10 +756,10 @@ def aircraft_records():
     order = []
     i = 0
     while True:
-        col_index = request.args.get(f"order[{i}][column]")
+        col_index = params.get(f"order[{i}][column]")
         if col_index is None:
             break
-        col_name = request.args.get(f"columns[{col_index}][data]")
+        col_name = params.get(f"columns[{col_index}][data]")
         if col_name not in ["aircraft_id",
                             "registration",
                             "hours",
@@ -768,7 +771,7 @@ def aircraft_records():
                             "location",
                             "cycles"]:
             col_name = "registration"
-        descending = request.args.get(f"order[{i}][dir]") == "desc"
+        descending = params.get(f"order[{i}][dir]") == "desc"
         col = getattr(aircraft, col_name)
         if descending:
             col = col.desc()
@@ -778,15 +781,15 @@ def aircraft_records():
         query = query.order_by(*order)
 
     # pagination
-    start = request.args.get("start", type=int)
-    length = request.args.get("length", type=int)
+    start = params.get("start", type=int)
+    length = params.get("length", type=int)
     query = query.offset(start).limit(length)
 
     # response
     return {'data': [ac.to_dict() for ac in query],
             "recordsFiltered": total_filtered,
             "recordsTotal": aircraft.query.count(),
-            "draw": request.args.get("draw", type=int)
+            "draw": params.get("draw", type=int)
             }
 
 

@@ -10,7 +10,73 @@ from SRP import create_app
 from SRP.models import flight, srp_user
 from seed_dev import DEV_PASSWORD, seed
 
-DT_PARAMS = "draw=1&start=0&length=25&search[value]=&search[regex]=false"
+def _datatables_payload(search: str = "") -> dict:
+    """Mimic DataTables serverSide POST body (avoids long query strings / 414)."""
+    data = {
+        "draw": "1",
+        "start": "0",
+        "length": "25",
+        "search[value]": search,
+        "search[regex]": "false",
+        "order[0][column]": "0",
+        "order[0][dir]": "asc",
+    }
+    # Enough columns to resemble the sector table URI that broke on PythonAnywhere.
+    for i, name in enumerate(
+        [
+            "flight_id",
+            "ac",
+            "callsign",
+            "p1",
+            "p2",
+            "crew",
+            "airport_dep",
+            "airport_des",
+            "srp",
+            "date",
+            "task",
+            "task_desc",
+            "fuel_bfwd",
+            "depfuel_uplift_exp",
+            "depfuel_uplift_act",
+            "depfuel_total",
+            "oil_uplift_l",
+            "oil_uplift_r",
+            "oil_dep_l",
+            "oil_dep_r",
+            "tks_preflight",
+            "deantiice_type",
+            "deantiice_temp",
+            "deantiice_time",
+            "deantiice_mix",
+            "holdovertime",
+            "takeoff_mass",
+            "preflight_signature",
+            "preflight_callsign",
+            "landfuel_main_l",
+            "landfuel_main_r",
+            "landfuel_aux_l",
+            "landfuel_aux_r",
+            "landfuel_other_l",
+            "landfuel_other_r",
+            "tks_postflight",
+            "blockoff",
+            "takeoff",
+            "landing",
+            "blockon",
+            "landing_day",
+            "landing_night",
+            "postflight_signature",
+            "postflight_callsign",
+        ]
+    ):
+        data[f"columns[{i}][data]"] = name
+        data[f"columns[{i}][name]"] = ""
+        data[f"columns[{i}][searchable]"] = "true"
+        data[f"columns[{i}][orderable]"] = "true"
+        data[f"columns[{i}][search][value]"] = ""
+        data[f"columns[{i}][search][regex]"] = "false"
+    return data
 
 
 def main() -> int:
@@ -59,16 +125,16 @@ def main() -> int:
         if rv.status_code not in (302, 303):
             failures.append(f"POST /login -> {rv.status_code}")
 
-        for path in (f"/api/sector_records?{DT_PARAMS}", f"/api/aircraft_records?{DT_PARAMS}"):
-            rv = client.get(path)
+        for path in ("/api/sector_records", "/api/aircraft_records"):
+            rv = client.post(path, data=_datatables_payload())
             if rv.status_code != 200:
-                failures.append(f"GET {path} -> {rv.status_code}")
+                failures.append(f"POST {path} -> {rv.status_code}")
                 continue
             body = rv.get_json()
             if not body or "data" not in body:
-                failures.append(f"GET {path} missing DataTables JSON shape")
+                failures.append(f"POST {path} missing DataTables JSON shape")
 
-        rv = client.get(f"/api/sector_records?{DT_PARAMS}&search[value]=EHAM")
+        rv = client.post("/api/sector_records", data=_datatables_payload(search="EHAM"))
         if rv.status_code != 200:
             failures.append(f"sector_records search -> {rv.status_code}")
 

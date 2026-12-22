@@ -1,9 +1,3 @@
-
-# export FLASK_APP=srp.py
-# export FLASK_DEBUG=True
-# flask run
-
-
 from flask import Flask, request, render_template
 from SRP.views import views
 from datetime import datetime
